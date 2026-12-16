@@ -1,0 +1,15 @@
+# 預設超參數設定（佔位用，決定辨識任務後再調整）
+data:
+  train_dir: data/train
+  val_dir: data/val
+  image_size: 224
+  num_classes: 2
+
+training:
+  batch_size: 32
+  epochs: 10
+  learning_rate: 0.001
+  seed: 42
+
+output:
+  checkpoint_dir: checkpoints/
