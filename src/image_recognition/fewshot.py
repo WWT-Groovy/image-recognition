@@ -9,6 +9,11 @@ support set（訓練用），其餘圖片當作 query set（驗證用）。這�
 - **query 不含 support 用過的物件**，不然等於拿訓練圖來考試。
 - **K 不能超過該類物件數 - 1**，每類至少留一個物件給 query。
 - 用多個隨機種子（episode）重複抽，最後看平均與標準差，避免剛好抽到好或壞的 shot。
+
+FSCIL 式切分（Zhang et al., 2025 的 base session ＋ few-shot 新類別）：
+- ``base_classes``（例如 good、異物）資料多，當基礎類別：依物件保留 ``base_query_ratio``
+  比例的物件給 query，其餘物件的**所有圖片**都進 support。
+- 其他類別照樣只給 K-shot。
 """
 
 from __future__ import annotations
@@ -47,8 +52,21 @@ def max_k(samples: list[Sample]) -> int:
     return min(len(groups[c]) for c in CLASSES) - 1
 
 
-def make_episode(samples: list[Sample], k_shot: int, seed: int) -> Episode:
-    """抽出一組 support（每類 K 個不同物件，各 1 張）與 query（其餘物件的所有圖）。"""
+def make_episode(
+    samples: list[Sample],
+    k_shot: int,
+    seed: int,
+    base_classes: tuple[str, ...] | list[str] = (),
+    base_query_ratio: float = 0.3,
+) -> Episode:
+    """抽出一組 support 與 query（query 只含 support 沒用過的物件）。
+
+    - 一般類別：support 是 K 個不同物件，各 1 張。
+    - ``base_classes``：保留 ``base_query_ratio`` 比例的物件給 query，其餘物件的所有圖都進 support。
+    """
+    unknown = set(base_classes) - set(CLASSES)
+    if unknown:
+        raise ValueError(f"不認識的基礎類別：{sorted(unknown)}")
     rng = random.Random(seed)
     by_class: dict[str, dict[int, list[Sample]]] = defaultdict(lambda: defaultdict(list))
     for s in samples:
@@ -59,6 +77,12 @@ def make_episode(samples: list[Sample], k_shot: int, seed: int) -> Episode:
     for c in CLASSES:
         # 已經被別的類別拿去當 support 的物件不能再用（多標籤圖會跨類別）
         groups = sorted(g for g in by_class[c] if g not in used_groups)
+        if c in base_classes:
+            n_query = max(1, round(len(groups) * base_query_ratio))
+            for g in rng.sample(groups, len(groups) - n_query):
+                support.extend(by_class[c][g])
+                used_groups.add(g)
+            continue
         if len(groups) <= k_shot:
             raise ValueError(f"「{c}」只有 {len(groups)} 個物件，K={k_shot} 會沒有 query，K 最大 {max_k(samples)}")
         for g in rng.sample(groups, k_shot):
@@ -95,6 +119,6 @@ def load_episode(episode_dir: str | Path) -> Episode:
             for s in items:
                 key = (split, next(iter(s.labels)), s.path.name)
                 s.labels |= labels_of.get(key, set())
-    m = re.match(r"(\d+)shot_seed(\d+)", d.name)
+    m = re.search(r"(\d+)shot_seed(\d+)", d.name)
     k, seed = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
     return Episode(k, seed, support, query)

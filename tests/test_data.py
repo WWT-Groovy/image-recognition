@@ -90,3 +90,25 @@ def test_prototype_predicts_nearest_class():
     probs = predict_prototype(protos, feats)
     assert probs.argmax(1).tolist() == list(range(len(CLASSES)))
     assert np.allclose(probs.sum(1), 1)
+
+
+def test_fscil_episode_uses_all_base_images(tmp_path):
+    from image_recognition.fewshot import make_episode
+
+    root = tmp_path / "train"
+    v = 0
+    dirs = {"good": ("good", 10), "異物": ("bad/異物", 10), "水量異常": ("bad/水量異常", 4),
+            "瓶身破損": ("bad/瓶身破損", 4), "瓶蓋未蓋": ("bad/瓶蓋未蓋", 4), "QR碼異常": ("bad/QR碼異常", 4)}
+    for i, (d, n_obj) in enumerate(dirs.values()):
+        for obj in range(n_obj):
+            for variant in ("regular", "overexposed"):
+                v += 1
+                _img(root / d / f"{i}{obj:02d}_{variant}.png", v)
+    samples = scan_dataset(root)
+    ep = make_episode(samples, k_shot=3, seed=0, base_classes=["good", "異物"], base_query_ratio=0.3)
+    sup = [s.primary_label for s in ep.support]
+    assert sup.count("good") == 7 * 2 and sup.count("異物") == 7 * 2  # 7 個物件的所有圖
+    assert sup.count("水量異常") == 3
+    assert not {s.group for s in ep.support} & {s.group for s in ep.query}
+    q = [s.primary_label for s in ep.query]
+    assert q.count("good") == 3 * 2 and q.count("水量異常") == 1 * 2

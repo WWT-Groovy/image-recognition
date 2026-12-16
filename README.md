@@ -77,6 +77,18 @@ python -m image_recognition.inference.predict --input data/test --sort-into outp
 
 目前資料「水量異常」只有 6 個物件，K 最大只能設 5（每類至少留 1 個物件給 query）。
 
+#### FSCIL 式切分（建議）
+
+good、異物資料多，當基礎類別用全部的圖；水量異常、瓶身破損、瓶蓋未蓋、QR碼異常 才用 3-shot。
+基礎類別依物件保留 30% 當 query，其餘物件的所有圖都進 support。
+
+```bash
+python scripts/make_fewshot_split.py --out data/fscil --k 3 --seeds 0 1 2 \
+    --base-classes good 異物 --base-query-ratio 0.3 --copy-query
+python -m image_recognition.training.fewshot_eval --root data/fscil --config configs/fscil.yaml \
+    --k 3 --backbones resnet18 resnet50 --methods prototype linear_probe finetune --out outputs/fscil
+```
+
 ### 在 VS Code（Windows）本機執行
 
 ```powershell
