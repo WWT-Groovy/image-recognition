@@ -1,0 +1,191 @@
+"""訓練與交叉驗證。
+
+用法（在儲存庫根目錄執行）：
+
+    # 依原圖分組做 5 折交叉驗證，印出每一類的召回率與混淆矩陣
+    python -m image_recognition.training.train cv --config configs/default.yaml
+
+    # 用全部資料訓練最終模型，存到 outputs/model.pt
+    python -m image_recognition.training.train fit --config configs/default.yaml
+
+    # 臨時改設定，例如改用少樣本的 linear_probe：
+    python -m image_recognition.training.train cv --method linear_probe
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from torch import nn
+from torch.utils.data import DataLoader
+
+from image_recognition.data import CLASSES, ImageDataset, Sample, group_kfold, scan_dataset, summarize
+from image_recognition.evaluation import report
+from image_recognition.model import build_feature_extractor, build_model, get_device
+from image_recognition.transforms import eval_transform, train_transform
+
+
+def load_config(path: str | Path, overrides: argparse.Namespace | None = None) -> dict:
+    cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    if overrides is not None:
+        if overrides.method:
+            cfg["method"] = overrides.method
+        if overrides.data_dir:
+            cfg["data"]["train_dir"] = overrides.data_dir
+        if overrides.epochs:
+            cfg["training"]["epochs"] = overrides.epochs
+        if overrides.backbone:
+            cfg["model"]["backbone"] = overrides.backbone
+    return cfg
+
+
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+
+
+def _loader(samples, transform, cfg, shuffle):
+    t = cfg["training"]
+    return DataLoader(
+        ImageDataset(samples, transform),
+        batch_size=t["batch_size"],
+        shuffle=shuffle,
+        num_workers=t["num_workers"],
+        pin_memory=torch.cuda.is_available(),
+    )
+
+
+# ---------------------------------------------------------------- finetune
+
+
+def pos_weight(samples: list[Sample], max_weight: float) -> torch.Tensor:
+    """每一類的 BCE 正樣本權重 = 負樣本數 / 正樣本數（照片越少權重越大）。"""
+    y = np.stack([s.target() for s in samples])
+    pos = y.sum(0).clip(min=1)
+    return torch.tensor(((len(y) - pos) / pos).clip(max=max_weight), dtype=torch.float32)
+
+
+def fit_finetune(cfg: dict, train: list[Sample]) -> nn.Module:
+    device = get_device()
+    t = cfg["training"]
+    model = build_model(cfg["model"]["backbone"], len(CLASSES), cfg["model"]["pretrained"]).to(device)
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight(train, t["max_pos_weight"]).to(device))
+    opt = torch.optim.AdamW(model.parameters(), lr=t["learning_rate"], weight_decay=t["weight_decay"])
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=t["epochs"])
+    loader = _loader(train, train_transform(cfg["data"]["image_size"]), cfg, shuffle=True)
+    for epoch in range(t["epochs"]):
+        model.train()
+        total = 0.0
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            opt.zero_grad()
+            loss = criterion(model(x), y)
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(x)
+        sched.step()
+        print(f"  epoch {epoch + 1}/{t['epochs']}  loss {total / len(train):.4f}")
+    return model
+
+
+@torch.no_grad()
+def predict_finetune(model: nn.Module, cfg: dict, samples: list[Sample]) -> np.ndarray:
+    device = get_device()
+    model.eval().to(device)
+    loader = _loader(samples, eval_transform(cfg["data"]["image_size"]), cfg, shuffle=False)
+    return np.concatenate([torch.sigmoid(model(x.to(device))).cpu().numpy() for x, _ in loader])
+
+
+# ------------------------------------------------------------ linear probe
+
+
+@torch.no_grad()
+def extract_features(cfg: dict, samples: list[Sample], extractor: nn.Module | None = None) -> np.ndarray:
+    device = get_device()
+    if extractor is None:
+        extractor = build_feature_extractor(cfg["model"]["backbone"], cfg["model"]["pretrained"])
+    extractor.eval().to(device)
+    loader = _loader(samples, eval_transform(cfg["data"]["image_size"]), cfg, shuffle=False)
+    return np.concatenate([extractor(x.to(device)).cpu().numpy() for x, _ in loader])
+
+
+def fit_linear_probe(feats: np.ndarray, train: list[Sample]):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    y = [CLASSES.index(s.primary_label) for s in train]
+    clf = make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=5000, C=0.1))
+    return clf.fit(feats, y)
+
+
+def predict_linear_probe(clf, feats: np.ndarray) -> np.ndarray:
+    probs = np.zeros((len(feats), len(CLASSES)), dtype=np.float32)
+    probs[:, clf.classes_] = clf.predict_proba(feats)
+    return probs
+
+
+# --------------------------------------------------------------- commands
+
+
+def cmd_cv(cfg: dict) -> None:
+    samples = scan_dataset(cfg["data"]["train_dir"])
+    print(summarize(samples))
+    folds = group_kfold(samples, cfg["cv"]["n_splits"], cfg["training"]["seed"])
+    probs = np.zeros((len(samples), len(CLASSES)), dtype=np.float32)
+    feats = extract_features(cfg, samples) if cfg["method"] == "linear_probe" else None
+    for k, (tr, va) in enumerate(folds):
+        print(f"[fold {k + 1}/{len(folds)}] train {len(tr)}  val {len(va)}")
+        set_seed(cfg["training"]["seed"] + k)
+        if cfg["method"] == "linear_probe":
+            clf = fit_linear_probe(feats[tr], [samples[i] for i in tr])
+            probs[va] = predict_linear_probe(clf, feats[va])
+        else:
+            model = fit_finetune(cfg, [samples[i] for i in tr])
+            probs[va] = predict_finetune(model, cfg, [samples[i] for i in va])
+    text = report(samples, probs)
+    print(text)
+    out = Path(cfg["output"]["dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"cv_{cfg['method']}_{cfg['model']['backbone']}"
+    (out / f"{name}.txt").write_text(text, encoding="utf-8")
+    np.save(out / f"{name}_probs.npy", probs)
+    print(f"報告已存到 {out / (name + '.txt')}")
+
+
+def cmd_fit(cfg: dict) -> None:
+    samples = scan_dataset(cfg["data"]["train_dir"])
+    print(summarize(samples))
+    set_seed(cfg["training"]["seed"])
+    ckpt = {"config": cfg, "classes": CLASSES, "method": cfg["method"]}
+    if cfg["method"] == "linear_probe":
+        ckpt["classifier"] = fit_linear_probe(extract_features(cfg, samples), samples)
+    else:
+        ckpt["state_dict"] = fit_finetune(cfg, samples).cpu().state_dict()
+    out = Path(cfg["output"]["dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    torch.save(ckpt, out / "model.pt")
+    print(f"模型已存到 {out / 'model.pt'}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="6 類缺陷分類：訓練與交叉驗證")
+    ap.add_argument("command", choices=["cv", "fit"])
+    ap.add_argument("--config", default="configs/default.yaml")
+    ap.add_argument("--method", choices=["finetune", "linear_probe"])
+    ap.add_argument("--data-dir")
+    ap.add_argument("--epochs", type=int)
+    ap.add_argument("--backbone")
+    args = ap.parse_args(argv)
+    cfg = load_config(args.config, args)
+    {"cv": cmd_cv, "fit": cmd_fit}[args.command](cfg)
+
+
+if __name__ == "__main__":
+    main()

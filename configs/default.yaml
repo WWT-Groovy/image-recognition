@@ -1,15 +1,28 @@
-# 預設超參數設定（佔位用，決定辨識任務後再調整）
+# 6 類缺陷分類的預設設定
 data:
-  train_dir: data/train
-  val_dir: data/val
-  image_size: 224
-  num_classes: 2
+  train_dir: data/train          # 裡面要有 good/ 和 bad/<缺陷類別>/
+  image_size: [512, 384]         # [高, 寬]，原圖 1900x1400，維持大約相同比例
+
+model:
+  backbone: resnet18             # resnet18 / resnet34 / resnet50 / wide_resnet50_2
+  pretrained: true
+
+# method:
+#   finetune      全模型微調（BCE 多標籤 + 類別權重 + 線上增強）
+#   linear_probe  凍結預訓練骨幹抽特徵，只訓練邏輯迴歸，適合樣本很少的類別
+method: finetune
 
 training:
-  batch_size: 32
-  epochs: 10
-  learning_rate: 0.001
+  batch_size: 16
+  epochs: 30
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  max_pos_weight: 20.0           # 類別權重上限，避免極少數類別權重爆掉
+  num_workers: 4
   seed: 42
 
+cv:
+  n_splits: 5                    # 依原圖分組的交叉驗證折數
+
 output:
-  checkpoint_dir: checkpoints/
+  dir: outputs/

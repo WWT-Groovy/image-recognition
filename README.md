@@ -26,6 +26,36 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+## 任務：6 類缺陷分類
+
+資料來源是 MVTec AD 2，要把影像分成 6 類：`good`、`異物`、`水量異常`、`瓶身破損`、`瓶蓋未蓋`、`QR碼異常`。
+
+資料放在 `data/train/`，結構與 `train.zip` 相同（`good/` 和 `bad/<缺陷類別>/`），中文資料夾名稱若被解壓成 `#U7570#U7269` 會自動轉回來。
+
+```bash
+pip install -e .
+
+# 1. 檢查資料：每類張數、原圖組數、多標籤圖片
+python scripts/check_dataset.py data/train
+
+# 2. 交叉驗證（依原圖編號分組，同一物件的不同光線照片不會同時出現在訓練和驗證）
+python -m image_recognition.training.train cv --method finetune       # 全模型微調
+python -m image_recognition.training.train cv --method linear_probe   # 凍結骨幹＋邏輯迴歸（少樣本）
+
+# 3. 用全部資料訓練最終模型
+python -m image_recognition.training.train fit --method finetune
+
+# 4. 把測試集分成 6 類（CSV ＋ 依預測複製到 6 個資料夾）
+python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted
+```
+
+設計重點：
+
+- **依原圖分組切分**：MVTec AD 2 同一個編號會有 `regular`、`overexposed`、`shift_1` 等多張照片，是同一個物件。隨機切分會讓驗證分數偏高。
+- **多標籤**：有 3 張圖同時屬於「瓶蓋未蓋」和「QR碼異常」，所以訓練用 sigmoid ＋ BCE，每類各自判斷；最後輸出機率最高的一類。
+- **類別不平衡**：BCE 的 `pos_weight` 依各類張數自動計算（設上限避免爆掉），增強只在訓練時線上做。
+- 交叉驗證報告會列出每一類的召回率、不良品漏檢率、良品誤殺率與混淆矩陣。
+
 ## 大檔案（資料集與模型權重）
 
 資料集與模型權重**不要直接 commit**，`.gitignore` 已排除 `data/` 內容及常見的權重檔（`.pt`、`.pth`、`.ckpt`、`.onnx`、`.h5` 等）。
