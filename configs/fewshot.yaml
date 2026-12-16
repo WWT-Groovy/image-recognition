@@ -1,0 +1,25 @@
+# 少樣本（K-shot）實驗設定：support 只有 6 類 x K 張，所以 batch 小、epoch 多一點
+data:
+  train_dir: data/fewshot/3shot_seed0/support
+  image_size: [512, 384]         # [高, 寬]
+
+model:
+  backbone: resnet18             # 指令的 --backbones 會覆蓋這個
+  pretrained: true
+
+method: finetune                 # 指令的 --methods 會覆蓋這個
+
+training:
+  batch_size: 6
+  epochs: 50
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  max_pos_weight: 20.0
+  num_workers: 2                 # Windows 若遇到 DataLoader 錯誤可改成 0
+  seed: 42
+
+cv:
+  n_splits: 5
+
+output:
+  dir: outputs/

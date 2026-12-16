@@ -16,6 +16,7 @@ from __future__ import annotations
 import random
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 
 from image_recognition.data import CLASSES, Sample
 
@@ -67,3 +68,33 @@ def make_episode(samples: list[Sample], k_shot: int, seed: int) -> Episode:
 
     query = [s for s in samples if s.group not in used_groups]
     return Episode(k_shot, seed, support, query)
+
+
+def load_episode(episode_dir: str | Path) -> Episode:
+    """讀取 make_fewshot_split.py 產生的資料夾（support/、query/、manifest.csv）。
+
+    多標籤的圖在資料夾裡只放在一個類別底下，這裡會依 manifest 的 all_labels 補回所有標籤，
+    評估時預測到其中任何一個都算對。
+    """
+    import csv
+    import re
+
+    from image_recognition.data import scan_dataset
+
+    d = Path(episode_dir)
+    support = scan_dataset(d / "support")
+    query = scan_dataset(d / "query") if (d / "query").is_dir() else []
+    manifest = d / "manifest.csv"
+    if manifest.exists():
+        labels_of: dict[tuple[str, str, str], set[str]] = {}
+        with manifest.open(encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                name = Path(row["source_path"].replace("\\", "/")).name
+                labels_of[(row["split"], row["label"], name)] = set(row["all_labels"].split("|"))
+        for split, items in (("support", support), ("query", query)):
+            for s in items:
+                key = (split, next(iter(s.labels)), s.path.name)
+                s.labels |= labels_of.get(key, set())
+    m = re.match(r"(\d+)shot_seed(\d+)", d.name)
+    k, seed = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+    return Episode(k, seed, support, query)

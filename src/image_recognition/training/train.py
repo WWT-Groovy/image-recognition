@@ -10,6 +10,8 @@
 
     # 臨時改設定，例如改用少樣本的 linear_probe：
     python -m image_recognition.training.train cv --method linear_probe
+
+少樣本（support / query）資料夾請用 image_recognition.training.fewshot_eval。
 """
 
 from __future__ import annotations
@@ -131,6 +133,52 @@ def predict_linear_probe(clf, feats: np.ndarray) -> np.ndarray:
     return probs
 
 
+# --------------------------------------------------------------- prototype
+
+
+def fit_prototype(feats: np.ndarray, train: list[Sample]) -> np.ndarray:
+    """原型分類（Prototypical Network 的做法，用預訓練特徵、不需訓練）：
+
+    每一類的原型 = 該類 support 特徵（L2 正規化後）的平均。
+    """
+    f = feats / np.linalg.norm(feats, axis=1, keepdims=True)
+    protos = np.zeros((len(CLASSES), f.shape[1]), dtype=np.float32)
+    for i, c in enumerate(CLASSES):
+        idx = [j for j, s in enumerate(train) if c in s.labels]
+        if idx:
+            protos[i] = f[idx].mean(0)
+    return protos / np.linalg.norm(protos, axis=1, keepdims=True).clip(min=1e-12)
+
+
+def predict_prototype(protos: np.ndarray, feats: np.ndarray, temperature: float = 20.0) -> np.ndarray:
+    """跟每個原型算餘弦相似度，再用 softmax 轉成機率。"""
+    f = feats / np.linalg.norm(feats, axis=1, keepdims=True)
+    logits = temperature * f @ protos.T
+    logits -= logits.max(1, keepdims=True)
+    e = np.exp(logits)
+    return (e / e.sum(1, keepdims=True)).astype(np.float32)
+
+
+def fit_and_predict(cfg: dict, train: list[Sample], test: list[Sample], feats_train=None, feats_test=None):
+    """依 cfg["method"] 訓練並預測，回傳 (要存進 checkpoint 的內容, test 的機率)。"""
+    method = cfg["method"]
+    if method in ("linear_probe", "prototype"):
+        if feats_train is None:
+            extractor = build_feature_extractor(cfg["model"]["backbone"], cfg["model"]["pretrained"])
+            feats_train = extract_features(cfg, train, extractor)
+            feats_test = extract_features(cfg, test, extractor) if test else None
+        if method == "linear_probe":
+            clf = fit_linear_probe(feats_train, train)
+            probs = predict_linear_probe(clf, feats_test) if test else None
+            return {"classifier": clf}, probs
+        protos = fit_prototype(feats_train, train)
+        probs = predict_prototype(protos, feats_test) if test else None
+        return {"prototypes": protos}, probs
+    model = fit_finetune(cfg, train)
+    probs = predict_finetune(model, cfg, test) if test else None
+    return {"state_dict": model.cpu().state_dict()}, probs
+
+
 # --------------------------------------------------------------- commands
 
 
@@ -139,16 +187,17 @@ def cmd_cv(cfg: dict) -> None:
     print(summarize(samples))
     folds = group_kfold(samples, cfg["cv"]["n_splits"], cfg["training"]["seed"])
     probs = np.zeros((len(samples), len(CLASSES)), dtype=np.float32)
-    feats = extract_features(cfg, samples) if cfg["method"] == "linear_probe" else None
+    feats = extract_features(cfg, samples) if cfg["method"] in ("linear_probe", "prototype") else None
     for k, (tr, va) in enumerate(folds):
         print(f"[fold {k + 1}/{len(folds)}] train {len(tr)}  val {len(va)}")
         set_seed(cfg["training"]["seed"] + k)
-        if cfg["method"] == "linear_probe":
-            clf = fit_linear_probe(feats[tr], [samples[i] for i in tr])
-            probs[va] = predict_linear_probe(clf, feats[va])
-        else:
-            model = fit_finetune(cfg, [samples[i] for i in tr])
-            probs[va] = predict_finetune(model, cfg, [samples[i] for i in va])
+        _, probs[va] = fit_and_predict(
+            cfg,
+            [samples[i] for i in tr],
+            [samples[i] for i in va],
+            feats[tr] if feats is not None else None,
+            feats[va] if feats is not None else None,
+        )
     text = report(samples, probs)
     print(text)
     out = Path(cfg["output"]["dir"])
@@ -164,10 +213,7 @@ def cmd_fit(cfg: dict) -> None:
     print(summarize(samples))
     set_seed(cfg["training"]["seed"])
     ckpt = {"config": cfg, "classes": CLASSES, "method": cfg["method"]}
-    if cfg["method"] == "linear_probe":
-        ckpt["classifier"] = fit_linear_probe(extract_features(cfg, samples), samples)
-    else:
-        ckpt["state_dict"] = fit_finetune(cfg, samples).cpu().state_dict()
+    ckpt.update(fit_and_predict(cfg, samples, [])[0])
     out = Path(cfg["output"]["dir"])
     out.mkdir(parents=True, exist_ok=True)
     torch.save(ckpt, out / "model.pt")
@@ -178,7 +224,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="6 類缺陷分類：訓練與交叉驗證")
     ap.add_argument("command", choices=["cv", "fit"])
     ap.add_argument("--config", default="configs/default.yaml")
-    ap.add_argument("--method", choices=["finetune", "linear_probe"])
+    ap.add_argument("--method", choices=["finetune", "linear_probe", "prototype"])
     ap.add_argument("--data-dir")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--backbone")

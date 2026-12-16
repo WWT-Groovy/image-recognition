@@ -60,3 +60,33 @@ def test_fewshot_episode_disjoint(tmp_path):
     assert all(s.path.stem.endswith("regular") for s in ep.support)
     assert not {s.group for s in ep.support} & {s.group for s in ep.query}
     assert len(ep.query) == 6 * 2
+
+
+def test_load_episode_restores_multilabel(tmp_path):
+    import csv
+
+    from image_recognition.fewshot import load_episode
+
+    ep_dir = tmp_path / "3shot_seed1"
+    _img(ep_dir / "support/good/000_regular.png", 1)
+    _img(ep_dir / "query/bad/QR碼異常/235_regular.png", 2)
+    with (ep_dir / "manifest.csv").open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["split", "label", "all_labels", "object_group", "source_path"])
+        w.writerow(["support", "good", "good", 0, "C:\\data\\good\\000_regular.png"])
+        w.writerow(["query", "QR碼異常", "瓶蓋未蓋|QR碼異常", 1, "/x/bad/QR/235_regular.png"])
+    ep = load_episode(ep_dir)
+    assert (ep.k_shot, ep.seed) == (3, 1)
+    assert ep.query[0].labels == {"瓶蓋未蓋", "QR碼異常"}
+
+
+def test_prototype_predicts_nearest_class():
+    from image_recognition.data import Sample
+    from image_recognition.training.train import fit_prototype, predict_prototype
+
+    feats = np.eye(len(CLASSES), dtype=np.float32) + 0.01
+    train = [Sample(path=Path(f"{i}.png"), labels={c}) for i, c in enumerate(CLASSES)]
+    protos = fit_prototype(feats, train)
+    probs = predict_prototype(protos, feats)
+    assert probs.argmax(1).tolist() == list(range(len(CLASSES)))
+    assert np.allclose(probs.sum(1), 1)

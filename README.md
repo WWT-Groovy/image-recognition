@@ -49,17 +49,47 @@ python -m image_recognition.training.train fit --method finetune
 python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted
 ```
 
-### 少樣本（N-way K-shot）資料集
+### 少樣本（N-way K-shot）實驗
 
 ```bash
-# 每類抽 K 個不同物件各 1 張當 support，其餘物件當 query；用 3 個種子重複抽
-python scripts/make_fewshot_split.py --data-dir data/train --out data/fewshot --k 1 3 5 --seeds 0 1 2 --copy-query
+# 1. 產生資料：每類抽 K 個不同物件各 1 張當 support，其餘物件當 query；3 個種子重複抽
+#    （也可以直接把 3shot_seed0.zip ~ 3shot_seed2.zip 解壓到 data/fewshot/）
+python scripts/make_fewshot_split.py --data-dir data/train --out data/fewshot --k 3 --seeds 0 1 2 --copy-query
 
-# 用某一組 support 訓練（結構和原始訓練集相同）
-python -m image_recognition.training.train fit --data-dir data/fewshot/5shot_seed0/support
+# 2. support 訓練、query 評估，3 個種子自動算平均 ± 標準差
+python -m image_recognition.training.fewshot_eval --root data/fewshot --k 3 \
+    --backbones resnet18 resnet50 --methods prototype linear_probe finetune
+
+# 3. 把沒有標籤的 TEST 分成 6 類（3 個種子的模型機率平均）
+python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted \
+    --checkpoint outputs/fewshot/resnet18_finetune/3shot_seed0/model.pt \
+                 outputs/fewshot/resnet18_finetune/3shot_seed1/model.pt \
+                 outputs/fewshot/resnet18_finetune/3shot_seed2/model.pt
 ```
 
+三種方法：
+
+| 方法 | 做法 | 速度 |
+|---|---|---|
+| `prototype` | 預訓練特徵，每類 support 的平均當原型，看離哪個原型最近（Prototypical Network 的做法） | 不用訓練，最快 |
+| `linear_probe` | 凍結預訓練骨幹，只訓練邏輯迴歸 | 很快 |
+| `finetune` | 全模型微調（BCE 多標籤 ＋ 類別權重 ＋ 線上增強），設定在 `configs/fewshot.yaml` | 需要 GPU 比較實際 |
+
 目前資料「水量異常」只有 6 個物件，K 最大只能設 5（每類至少留 1 個物件給 query）。
+
+### 在 VS Code（Windows）本機執行
+
+```powershell
+git clone https://github.com/WWT-Groovy/image-recognition.git
+cd image-recognition
+python -m venv .venv
+.venv\Scripts\activate
+# 有 NVIDIA 顯示卡：先照 https://pytorch.org/get-started/locally/ 的指令裝 GPU 版 torch，再執行下一行
+pip install -r requirements.txt
+pip install -e .
+```
+
+VS Code 右下角選擇 `.venv` 的 Python 直譯器，之後的指令都在 VS Code 的終端機執行。
 
 設計重點：
 
