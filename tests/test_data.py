@@ -112,3 +112,34 @@ def test_fscil_episode_uses_all_base_images(tmp_path):
     assert not {s.group for s in ep.support} & {s.group for s in ep.query}
     q = [s.primary_label for s in ep.query]
     assert q.count("good") == 3 * 2 and q.count("水量異常") == 1 * 2
+
+
+def test_all_views_same_objects_and_query(tmp_path):
+    from image_recognition.fewshot import make_episode
+
+    root = tmp_path / "train"
+    v = 0
+    for i, d in enumerate(["good", "bad/異物", "bad/水量異常", "bad/瓶身破損", "bad/瓶蓋未蓋", "bad/QR碼異常"]):
+        for obj in range(5):
+            for variant in ("regular", "overexposed", "shift_1"):
+                v += 1
+                _img(root / d / f"{i}{obj:02d}_{variant}.png", v)
+    samples = scan_dataset(root)
+    one = make_episode(samples, 2, seed=3, base_classes=["good"])
+    allv = make_episode(samples, 2, seed=3, base_classes=["good"], all_views=True)
+    assert {s.group for s in one.support} == {s.group for s in allv.support}
+    assert [s.path for s in one.query] == [s.path for s in allv.query]
+    assert sum(s.primary_label == "QR碼異常" for s in allv.support) == 2 * 3
+
+
+def test_balanced_sampler_equalizes_classes():
+    from collections import Counter
+
+    from image_recognition.data import Sample
+    from image_recognition.training.train import balanced_sampler
+
+    train = [Sample(path=Path(f"g{i}.png"), labels={"good"}) for i in range(90)]
+    train += [Sample(path=Path(f"q{i}.png"), labels={"QR碼異常"}) for i in range(3)]
+    idx = list(balanced_sampler(train, seed=0))
+    c = Counter(train[i].primary_label for i in idx)
+    assert len(idx) == 93 and 0.3 < c["QR碼異常"] / len(idx) < 0.7

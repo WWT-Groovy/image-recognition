@@ -54,9 +54,12 @@ def main(argv: list[str] | None = None) -> None:
                     choices=["prototype", "linear_probe", "finetune"])
     ap.add_argument("--out", default="outputs/fewshot")
     ap.add_argument("--no-save-models", action="store_true", help="不存 model.pt（省空間）")
+    ap.add_argument("--sampler", choices=["random", "balanced"], help="finetune 的取樣方式，預設看設定檔")
     args = ap.parse_args(argv)
 
     base_cfg = load_config(args.config)
+    if args.sampler:
+        base_cfg["training"]["sampler"] = args.sampler
     episodes = sorted(Path(args.root).glob(f"{args.k}shot_seed*"))
     if not episodes:
         raise SystemExit(f"{args.root} 底下找不到 {args.k}shot_seed* 資料夾")

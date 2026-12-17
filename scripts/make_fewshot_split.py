@@ -39,13 +39,15 @@ def main() -> None:
     ap.add_argument("--copy-query", action="store_true", help="把 query 圖片也複製出來（檔案較大）")
     ap.add_argument("--base-classes", nargs="*", default=[], help="資料多的基礎類別，例如 good 異物")
     ap.add_argument("--base-query-ratio", type=float, default=0.3, help="基礎類別保留多少比例的物件給 query")
+    ap.add_argument("--all-views", action="store_true",
+                    help="少數類別的 K 個物件，把每個物件的所有光線／位置照片都放進 support")
     args = ap.parse_args()
 
     samples = scan_dataset(args.data_dir)
     print(f"共 {len(samples)} 張不重複圖片，K 最大可設 {max_k(samples)}")
     for k in args.k:
         for seed in args.seeds:
-            ep = make_episode(samples, k, seed, args.base_classes, args.base_query_ratio)
+            ep = make_episode(samples, k, seed, args.base_classes, args.base_query_ratio, args.all_views)
             root = Path(args.out) / f"{k}shot_seed{seed}"
             if root.exists():
                 shutil.rmtree(root)

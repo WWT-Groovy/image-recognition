@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import argparse
 import random
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import torch
 import yaml
 from torch import nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from image_recognition.data import CLASSES, ImageDataset, Sample, group_kfold, scan_dataset, summarize
 from image_recognition.evaluation import report
@@ -43,6 +44,8 @@ def load_config(path: str | Path, overrides: argparse.Namespace | None = None) -
             cfg["training"]["epochs"] = overrides.epochs
         if overrides.backbone:
             cfg["model"]["backbone"] = overrides.backbone
+        if getattr(overrides, "sampler", None):
+            cfg["training"]["sampler"] = overrides.sampler
     return cfg
 
 
@@ -52,15 +55,24 @@ def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
 
-def _loader(samples, transform, cfg, shuffle):
+def _loader(samples, transform, cfg, shuffle, sampler=None):
     t = cfg["training"]
     return DataLoader(
         ImageDataset(samples, transform),
         batch_size=t["batch_size"],
-        shuffle=shuffle,
+        shuffle=shuffle and sampler is None,
+        sampler=sampler,
         num_workers=t["num_workers"],
         pin_memory=torch.cuda.is_available(),
     )
+
+
+def balanced_sampler(samples: list[Sample], seed: int) -> WeightedRandomSampler:
+    """平衡取樣：每一類被抽到的機率相同（少數類別的圖會重複抽，搭配線上增強每次長得不一樣）。"""
+    counts = Counter(s.primary_label for s in samples)
+    weights = [1.0 / counts[s.primary_label] for s in samples]
+    g = torch.Generator().manual_seed(seed)
+    return WeightedRandomSampler(weights, num_samples=len(samples), replacement=True, generator=g)
 
 
 # ---------------------------------------------------------------- finetune
@@ -77,10 +89,14 @@ def fit_finetune(cfg: dict, train: list[Sample]) -> nn.Module:
     device = get_device()
     t = cfg["training"]
     model = build_model(cfg["model"]["backbone"], len(CLASSES), cfg["model"]["pretrained"]).to(device)
-    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight(train, t["max_pos_weight"]).to(device))
+    balanced = t.get("sampler", "random") == "balanced"
+    # 平衡取樣時每類出現次數已經差不多，不再加類別權重，避免同一件事加權兩次
+    pw = None if balanced else pos_weight(train, t["max_pos_weight"]).to(device)
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pw)
     opt = torch.optim.AdamW(model.parameters(), lr=t["learning_rate"], weight_decay=t["weight_decay"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=t["epochs"])
-    loader = _loader(train, train_transform(cfg["data"]["image_size"]), cfg, shuffle=True)
+    sampler = balanced_sampler(train, t["seed"]) if balanced else None
+    loader = _loader(train, train_transform(cfg["data"]["image_size"]), cfg, shuffle=True, sampler=sampler)
     for epoch in range(t["epochs"]):
         model.train()
         total = 0.0
@@ -228,6 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--data-dir")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--backbone")
+    ap.add_argument("--sampler", choices=["random", "balanced"])
     args = ap.parse_args(argv)
     cfg = load_config(args.config, args)
     {"cv": cmd_cv, "fit": cmd_fit}[args.command](cfg)

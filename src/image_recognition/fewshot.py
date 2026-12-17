@@ -58,11 +58,14 @@ def make_episode(
     seed: int,
     base_classes: tuple[str, ...] | list[str] = (),
     base_query_ratio: float = 0.3,
+    all_views: bool = False,
 ) -> Episode:
     """抽出一組 support 與 query（query 只含 support 沒用過的物件）。
 
     - 一般類別：support 是 K 個不同物件，各 1 張。
     - ``base_classes``：保留 ``base_query_ratio`` 比例的物件給 query，其餘物件的所有圖都進 support。
+    - ``all_views=True``：一般類別一樣是 K 個物件，但每個物件不同光線／位置的照片全部放進 support。
+      物件的抽法和 ``all_views=False`` 完全相同，query 也相同，方便比較。
     """
     unknown = set(base_classes) - set(CLASSES)
     if unknown:
@@ -87,7 +90,7 @@ def make_episode(
             raise ValueError(f"「{c}」只有 {len(groups)} 個物件，K={k_shot} 會沒有 query，K 最大 {max_k(samples)}")
         for g in rng.sample(groups, k_shot):
             imgs = sorted(by_class[c][g], key=lambda s: (_preference(s), s.path.name))
-            support.append(imgs[0])
+            support.extend(imgs if all_views else imgs[:1])
             used_groups.add(g)
 
     query = [s for s in samples if s.group not in used_groups]
