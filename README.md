@@ -111,6 +111,24 @@ python -m image_recognition.inference.predict --input data/test --sort-into outp
     --patchcore "outputs/fscil/wide_resnet50_2_patchcore/3shot_seed*/model.pt" --empty-tube-rule
 ```
 
+### 最終模型（目前最好的做法）
+
+整份 train 依「同一支管子」分組做 3 折驗證（`scripts/cv_combined.py`）比較後，最好的是
+**finetune ＋ 合成瓶身破損 ＋ 空管規則**（Macro-F1 0.67 → 0.78，瓶身破損召回 0.22 → 0.83）。
+有了全部的少數類別照片後，再和 PatchCore 結合反而變差，所以這一版不用 PatchCore。
+
+注意：在人工標註的正式 TEST（366 張）上，這一版準確率 0.839，和舊版（finetune＋PatchCore＋空管規則）的 0.847 差不多，
+但正式 TEST 的 7 張瓶身破損一張都沒抓到（舊版 5/7），合成破損在 train 上有效、在 TEST 上沒有轉移過去。
+
+```bash
+# 訓練（約 40 分鐘 CPU；有 GPU 會快很多）→ outputs/final/model.pt
+python -m image_recognition.training.train fit --config configs/final.yaml
+
+# 分類 TEST
+python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted \
+    --finetune outputs/final/model.pt --empty-tube-rule
+```
+
 ### 在 VS Code（Windows）本機執行
 
 ```powershell
