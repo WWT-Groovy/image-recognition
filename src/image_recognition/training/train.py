@@ -44,6 +44,8 @@ def load_config(path: str | Path, overrides: argparse.Namespace | None = None) -
             cfg["training"]["epochs"] = overrides.epochs
         if overrides.backbone:
             cfg["model"]["backbone"] = overrides.backbone
+        if getattr(overrides, "synthetic_broken", None) is not None:
+            cfg["training"]["synthetic_broken"] = overrides.synthetic_broken
         if getattr(overrides, "sampler", None):
             cfg["training"]["sampler"] = overrides.sampler
     return cfg
@@ -85,9 +87,20 @@ def pos_weight(samples: list[Sample], max_weight: float) -> torch.Tensor:
     return torch.tensor(((len(y) - pos) / pos).clip(max=max_weight), dtype=torch.float32)
 
 
+def add_synthetic_broken(train: list[Sample], n: int, seed: int) -> list[Sample]:
+    """從 train 的良品裡挑 n 張，標成「瓶身破損」，讀取時才隨機畫上裂痕或斷尖。"""
+    goods = [s for s in train if s.labels == {"good"}]
+    if not goods or n <= 0:
+        return train
+    rng = random.Random(seed)
+    picks = [goods[rng.randrange(len(goods))] for _ in range(n)]
+    return train + [Sample(path=g.path, labels={"瓶身破損"}, group=g.group, synthetic=True) for g in picks]
+
+
 def fit_finetune(cfg: dict, train: list[Sample]) -> nn.Module:
     device = get_device()
     t = cfg["training"]
+    train = add_synthetic_broken(train, int(t.get("synthetic_broken", 0)), t["seed"])
     model = build_model(cfg["model"]["backbone"], len(CLASSES), cfg["model"]["pretrained"]).to(device)
     balanced = t.get("sampler", "random") == "balanced"
     # 平衡取樣時每類出現次數已經差不多，不再加類別權重，避免同一件事加權兩次
@@ -252,6 +265,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--backbone")
     ap.add_argument("--sampler", choices=["random", "balanced"])
+    ap.add_argument("--synthetic-broken", type=int, help="合成幾張瓶身破損加入訓練（0 = 不合成）")
     args = ap.parse_args(argv)
     cfg = load_config(args.config, args)
     {"cv": cmd_cv, "fit": cmd_fit}[args.command](cfg)

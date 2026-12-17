@@ -166,3 +166,28 @@ def test_combine_routes_classes():
     out = combine(ft, pc, empty_tube=[False, False, True])
     assert [CLASSES[i] for i in out.argmax(1)] == ["QR碼異常", "異物", "水量異常"]
     assert np.allclose(out.sum(1), 1)
+
+
+def test_add_synthetic_broken_marks_goods():
+    from image_recognition.data import Sample
+    from image_recognition.training.train import add_synthetic_broken
+
+    train = [Sample(path=Path(f"g{i}.png"), labels={"good"}, group=i) for i in range(5)]
+    train += [Sample(path=Path("x.png"), labels={"異物"}, group=9)]
+    out = add_synthetic_broken(train, 4, seed=0)
+    syn = [s for s in out if s.synthetic]
+    assert len(out) == 10 and len(syn) == 4
+    assert all(s.labels == {"瓶身破損"} and s.path.name.startswith("g") for s in syn)
+
+
+def test_make_broken_changes_image():
+    from PIL import Image
+
+    from image_recognition.synthetic import add_crack
+
+    a = np.full((1900, 1400), 220, dtype=np.uint8)
+    a[:, 500:503] = 60  # 左管壁
+    a[:, 900:903] = 60  # 右管壁
+    img = Image.fromarray(a)
+    out = np.asarray(add_crack(img, np.random.default_rng(0)))
+    assert out.shape == a.shape and (out < 200).sum() > (a < 200).sum()

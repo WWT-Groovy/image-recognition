@@ -50,6 +50,7 @@ class Sample:
     path: Path
     labels: set[str] = field(default_factory=set)
     group: int = -1
+    synthetic: bool = False  # True：讀取 path 的良品圖後，隨機合成瓶身破損（見 synthetic.py）
 
     @property
     def primary_label(self) -> str:
@@ -162,6 +163,52 @@ def load_image(path: str | Path):
         return im.convert("RGB")
 
 
+def torch_seed() -> int:
+    """每個 DataLoader worker、每個 epoch 都不同的亂數種子（讓合成的裂痕每次都不一樣）。"""
+    import torch
+
+    return int(torch.randint(0, 2**31 - 1, (1,)).item())
+
+
+def merge_similar_groups(samples: list[Sample], threshold: float = 0.93) -> list[Sample]:
+    """依影像內容把「同一支管子」併成同一組。
+
+    MVTec AD 2 同一支管子會在不同光線下各拍一張，而且檔名不一定看得出來
+    （例如 024_mixed 和另一個資料夾的 000011__005_regular 其實是同一支）。
+    這裡用邊緣圖的相似度（>= threshold）找出同一支管子，避免切分時一邊在訓練、一邊在驗證。
+    """
+    from PIL import ImageFilter
+
+    def feat(p: Path) -> np.ndarray:
+        from PIL import Image
+
+        with Image.open(p) as im:
+            g = im.convert("L").crop((250, 0, 1150, 1900)).reduce(6)
+        a = np.asarray(g.filter(ImageFilter.GaussianBlur(1)), dtype=np.float32)
+        gx = np.abs(np.diff(a, axis=1))[:-1]
+        gy = np.abs(np.diff(a, axis=0))[:, :-1]
+        v = np.log1p(np.sqrt(gx**2 + gy**2) / (np.sqrt(gx**2 + gy**2).mean() + 1e-6)).ravel()
+        v -= v.mean()
+        return v / np.linalg.norm(v)
+
+    f = np.stack([feat(s.path) for s in samples]).astype(np.float32)
+    sim = f @ f.T
+    parent = {s.group: s.group for s in samples}
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, j in zip(*np.where(np.triu(sim, 1) >= threshold)):
+        parent[find(samples[i].group)] = find(samples[j].group)
+    ids: dict[int, int] = {}
+    for s in samples:
+        s.group = ids.setdefault(find(s.group), len(ids))
+    return samples
+
+
 class ImageDataset:
     """PyTorch Dataset：回傳 (影像張量, 多標籤向量)。"""
 
@@ -175,6 +222,11 @@ class ImageDataset:
     def __getitem__(self, i: int):
         s = self.samples[i]
         img = load_image(s.path)
+        if s.synthetic:
+            from image_recognition.synthetic import make_broken
+
+            rng = np.random.default_rng([torch_seed(), i])
+            img = make_broken(img, rng)
         if self.transform is not None:
             img = self.transform(img)
         return img, s.target()

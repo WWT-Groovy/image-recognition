@@ -16,6 +16,7 @@ training:
   weight_decay: 0.0001
   max_pos_weight: 20.0
   sampler: random                # random：一般隨機＋類別權重；balanced：每類被抽到的機率相同
+  synthetic_broken: 0            # 合成幾張瓶身破損加入訓練（裂痕、斷尖），0 = 不合成
   num_workers: 2                 # Windows 若遇到 DataLoader 錯誤可改成 0
   seed: 42
 
