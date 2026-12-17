@@ -97,6 +97,20 @@ python -m image_recognition.training.fewshot_eval --root data/fscil --config con
     --k 3 --backbones resnet18 resnet50 --methods prototype linear_probe finetune --out outputs/fscil
 ```
 
+#### 結合 finetune 與 PatchCore（每類用最適合的方法）
+
+QR碼異常、瓶身破損交給 PatchCore，其他類別交給 finetune；再加上「空管規則」（找不到液面線 → 水量異常）。
+
+```bash
+# 評估（需要先用 fewshot_eval 跑過 finetune 和 patchcore，結果在 outputs/fscil）
+python scripts/combine_methods.py --root data/fscil --runs outputs/fscil --empty-tube-rule
+
+# 分類 TEST（* 會自動展開，3 個種子的模型平均）
+python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted \
+    --finetune "outputs/fscil/resnet18_finetune/3shot_seed*/model.pt" \
+    --patchcore "outputs/fscil/wide_resnet50_2_patchcore/3shot_seed*/model.pt" --empty-tube-rule
+```
+
 ### 在 VS Code（Windows）本機執行
 
 ```powershell

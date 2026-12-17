@@ -156,3 +156,13 @@ def test_multi_prototype_classifier_handles_imbalance():
     test = np.array([[5, 0, 0], [0, 5, 0], [0, 0, 5]], dtype=float)
     pred = [clf.classes_[i] for i in clf.predict_proba(test).argmax(1)]
     assert pred == ["異物", "異物", "QR碼異常"]
+
+
+def test_combine_routes_classes():
+    from image_recognition.ensemble import combine
+
+    ft = np.array([[0.9, 0.1, 0, 0, 0, 0], [0.2, 0.8, 0, 0, 0, 0], [0.9, 0, 0, 0, 0, 0]], dtype=np.float32)
+    pc = np.array([[0.1, 0, 0, 0, 0, 0.9], [0.1, 0.9, 0, 0, 0, 0], [0.9, 0, 0, 0, 0, 0]], dtype=np.float32)
+    out = combine(ft, pc, empty_tube=[False, False, True])
+    assert [CLASSES[i] for i in out.argmax(1)] == ["QR碼異常", "異物", "水量異常"]
+    assert np.allclose(out.sum(1), 1)

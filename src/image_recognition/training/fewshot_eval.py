@@ -96,6 +96,11 @@ def main(argv: list[str] | None = None) -> None:
                 run_dir = out / name / ep_dir.name
                 run_dir.mkdir(parents=True, exist_ok=True)
                 (run_dir / "report.txt").write_text(report(ep.query, probs), encoding="utf-8")
+                # 存下每張 query 的預測，之後可以用 scripts/combine_methods.py 結合不同方法
+                np.save(run_dir / "query_probs.npy", probs)
+                (run_dir / "query_files.txt").write_text(
+                    "\n".join(f"{s.primary_label}/{s.path.name}" for s in ep.query), encoding="utf-8"
+                )
                 if not args.no_save_models:
                     torch.save({"config": cfg, "classes": CLASSES, "method": method, **state}, run_dir / "model.pt")
                 rows.append({"backbone": pc_backbone if method == "patchcore" else backbone,
