@@ -178,6 +178,13 @@ def predict_prototype(protos: np.ndarray, feats: np.ndarray, temperature: float 
 def fit_and_predict(cfg: dict, train: list[Sample], test: list[Sample], feats_train=None, feats_test=None):
     """依 cfg["method"] 訓練並預測，回傳 (要存進 checkpoint 的內容, test 的機率)。"""
     method = cfg["method"]
+    if method == "patchcore":
+        from image_recognition.anomaly.patchcore import PatchCore
+
+        pc = PatchCore(cfg.get("patchcore"))
+        state = pc.fit(train)
+        probs = pc.predict(test)[0] if test else None
+        return {"patchcore": state}, probs
     if method in ("linear_probe", "prototype"):
         if feats_train is None:
             extractor = build_feature_extractor(cfg["model"]["backbone"], cfg["model"]["pretrained"])
@@ -240,7 +247,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="6 類缺陷分類：訓練與交叉驗證")
     ap.add_argument("command", choices=["cv", "fit"])
     ap.add_argument("--config", default="configs/default.yaml")
-    ap.add_argument("--method", choices=["finetune", "linear_probe", "prototype"])
+    ap.add_argument("--method", choices=["finetune", "linear_probe", "prototype", "patchcore"])
     ap.add_argument("--data-dir")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--backbone")

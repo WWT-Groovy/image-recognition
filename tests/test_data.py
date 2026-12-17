@@ -143,3 +143,16 @@ def test_balanced_sampler_equalizes_classes():
     idx = list(balanced_sampler(train, seed=0))
     c = Counter(train[i].primary_label for i in idx)
     assert len(idx) == 93 and 0.3 < c["QR碼異常"] / len(idx) < 0.7
+
+
+def test_multi_prototype_classifier_handles_imbalance():
+    from image_recognition.anomaly.patchcore import MultiPrototypeClassifier
+
+    rng = np.random.default_rng(0)
+    # 「異物」很多且分成兩群，「QR碼異常」只有 3 個
+    a = np.concatenate([rng.normal([5, 0, 0], 0.3, (60, 3)), rng.normal([0, 5, 0], 0.3, (60, 3))])
+    q = rng.normal([0, 0, 5], 0.3, (3, 3))
+    clf = MultiPrototypeClassifier(per_class=2).fit(np.concatenate([a, q]), ["異物"] * 120 + ["QR碼異常"] * 3)
+    test = np.array([[5, 0, 0], [0, 5, 0], [0, 0, 5]], dtype=float)
+    pred = [clf.classes_[i] for i in clf.predict_proba(test).argmax(1)]
+    assert pred == ["異物", "異物", "QR碼異常"]

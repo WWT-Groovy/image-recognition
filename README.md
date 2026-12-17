@@ -67,13 +67,21 @@ python -m image_recognition.inference.predict --input data/test --sort-into outp
                  outputs/fewshot/resnet18_finetune/3shot_seed2/model.pt
 ```
 
-三種方法：
+方法：
 
 | 方法 | 做法 | 速度 |
 |---|---|---|
 | `prototype` | 預訓練特徵，每類 support 的平均當原型，看離哪個原型最近（Prototypical Network 的做法） | 不用訓練，最快 |
 | `linear_probe` | 凍結預訓練骨幹，只訓練邏輯迴歸 | 很快 |
-| `finetune` | 全模型微調（BCE 多標籤 ＋ 類別權重 ＋ 線上增強），設定在 `configs/fewshot.yaml` | 需要 GPU 比較實際 |
+| `finetune` | 全模型微調（BCE 多標籤 ＋ 類別權重 ＋ 線上增強），設定在 `configs/fewshot.yaml`；`--sampler balanced` 改用平衡取樣 | 需要 GPU 比較實際 |
+| `patchcore` | 只用良品建記憶庫找異常位置（熱圖），再用「異常區塊長什麼樣、在哪裡」以多原型分缺陷種類 | 不用訓練網路，CPU 也跑得動 |
+
+PatchCore 熱圖總覽：
+
+```bash
+python scripts/show_heatmaps.py --checkpoint outputs/fscil/wide_resnet50_2_patchcore/3shot_seed0/model.pt \
+    --input data/fscil/3shot_seed0/query --out outputs/heatmaps.png
+```
 
 目前資料「水量異常」只有 6 個物件，K 最大只能設 5（每類至少留 1 個物件給 query）。
 

@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--config", default="configs/fewshot.yaml")
     ap.add_argument("--backbones", nargs="+", default=["resnet18"])
     ap.add_argument("--methods", nargs="+", default=["prototype", "linear_probe", "finetune"],
-                    choices=["prototype", "linear_probe", "finetune"])
+                    choices=["prototype", "linear_probe", "finetune", "patchcore"])
     ap.add_argument("--out", default="outputs/fewshot")
     ap.add_argument("--no-save-models", action="store_true", help="不存 model.pt（省空間）")
     ap.add_argument("--sampler", choices=["random", "balanced"], help="finetune 的取樣方式，預設看設定檔")
@@ -66,7 +66,8 @@ def main(argv: list[str] | None = None) -> None:
     out = Path(args.out)
     rows: list[dict] = []
 
-    for backbone in args.backbones:
+    pc_backbone = base_cfg.get("patchcore", {}).get("backbone", "wide_resnet50_2")
+    for bi, backbone in enumerate(args.backbones):
         cfg_b = copy.deepcopy(base_cfg)
         cfg_b["model"]["backbone"] = backbone
         extractor = None
@@ -80,6 +81,8 @@ def main(argv: list[str] | None = None) -> None:
                 feats_s = extract_features(cfg_b, ep.support, extractor)
                 feats_q = extract_features(cfg_b, ep.query, extractor)
             for method in args.methods:
+                if method == "patchcore" and bi > 0:
+                    continue  # PatchCore 用自己設定檔裡的骨幹，不必每個 backbone 重跑
                 cfg = copy.deepcopy(cfg_b)
                 cfg["method"] = method
                 set_seed(cfg["training"]["seed"] + max(ep.seed, 0))
@@ -89,12 +92,14 @@ def main(argv: list[str] | None = None) -> None:
                 )
                 m = compute_metrics(ep.query, probs)
                 print(f"  {method:<13} 準確率 {m['accuracy']:.3f}  Macro-F1 {m['macro_f1']:.3f}")
-                run_dir = out / f"{backbone}_{method}" / ep_dir.name
+                name = f"{pc_backbone}_patchcore" if method == "patchcore" else f"{backbone}_{method}"
+                run_dir = out / name / ep_dir.name
                 run_dir.mkdir(parents=True, exist_ok=True)
                 (run_dir / "report.txt").write_text(report(ep.query, probs), encoding="utf-8")
                 if not args.no_save_models:
                     torch.save({"config": cfg, "classes": CLASSES, "method": method, **state}, run_dir / "model.pt")
-                rows.append({"backbone": backbone, "method": method, "episode": ep_dir.name, **m})
+                rows.append({"backbone": pc_backbone if method == "patchcore" else backbone,
+                             "method": method, "episode": ep_dir.name, **m})
 
     with (out / "runs.csv").open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=["backbone", "method", "episode", *SUMMARY_KEYS])
@@ -102,9 +107,9 @@ def main(argv: list[str] | None = None) -> None:
         w.writerows(rows)
 
     lines = [f"{args.k}-shot，{len(episodes)} 個種子的平均 ± 標準差（在 query 上評估）"]
-    for backbone in args.backbones:
-        for method in args.methods:
-            sel = [r for r in rows if r["backbone"] == backbone and r["method"] == method]
+    for backbone, method in dict.fromkeys((r["backbone"], r["method"]) for r in rows):
+        sel = [r for r in rows if r["backbone"] == backbone and r["method"] == method]
+        if sel:
             lines.append(f"\n[{backbone} / {method}]")
             lines += [f"  {k:<16} {_fmt([r[k] for r in sel])}" for k in SUMMARY_KEYS]
     text = "\n".join(lines)

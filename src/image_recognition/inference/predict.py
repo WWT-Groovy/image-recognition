@@ -34,6 +34,10 @@ def predict(checkpoint: str | Path, paths: list[Path]) -> np.ndarray:
     samples = [Sample(path=p) for p in paths]
     if ckpt["method"] == "linear_probe":
         return predict_linear_probe(ckpt["classifier"], extract_features(cfg, samples))
+    if ckpt["method"] == "patchcore":
+        from image_recognition.anomaly.patchcore import PatchCore
+
+        return PatchCore.from_state(ckpt["patchcore"]).predict(samples)[0]
     if ckpt["method"] == "prototype":
         return predict_prototype(ckpt["prototypes"], extract_features(cfg, samples))
     model = build_model(cfg["model"]["backbone"], len(CLASSES), pretrained=False)
