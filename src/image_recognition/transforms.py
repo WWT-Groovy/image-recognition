@@ -8,14 +8,29 @@ IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
-def eval_transform(image_size: tuple[int, int]):
-    return T.Compose([T.Resize(tuple(image_size)), T.ToTensor(), T.Normalize(IMAGENET_MEAN, IMAGENET_STD)])
+class Crop:
+    """先裁出管子附近的區域（原圖座標 [左, 上, 右, 下]），再縮放，細小的裂痕才不會被縮到看不見。"""
+
+    def __init__(self, box):
+        self.box = tuple(int(v) for v in box)
+
+    def __call__(self, img):
+        return img.crop(self.box)
 
 
-def train_transform(image_size: tuple[int, int]):
+def _crop(crop) -> list:
+    return [Crop(crop)] if crop else []
+
+
+def eval_transform(image_size: tuple[int, int], crop=None):
+    return T.Compose([*_crop(crop), T.Resize(tuple(image_size)), T.ToTensor(), T.Normalize(IMAGENET_MEAN, IMAGENET_STD)])
+
+
+def train_transform(image_size: tuple[int, int], crop=None):
     h, w = image_size
     return T.Compose(
         [
+            *_crop(crop),
             # 輕微平移／縮放：不能裁太多，不然瓶蓋、液面這些關鍵區域會被裁掉
             T.RandomResizedCrop((h, w), scale=(0.85, 1.0), ratio=(w / h * 0.95, w / h * 1.05)),
             T.RandomRotation(5),

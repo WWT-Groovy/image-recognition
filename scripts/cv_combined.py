@@ -29,6 +29,7 @@ def main() -> None:
     ap.add_argument("--folds", type=int, default=3)
     ap.add_argument("--synthetic-broken", type=int, default=100)
     ap.add_argument("--out", default="outputs/cv_combined")
+    ap.add_argument("--runs", default="patchcore,ft,ft_synth", help="要跑哪些（逗號分隔）：patchcore、ft、ft_synth")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -43,6 +44,7 @@ def main() -> None:
         "ft": {"method": "finetune", "synthetic_broken": 0},
         "ft_synth": {"method": "finetune", "synthetic_broken": args.synthetic_broken},
     }
+    runs = {k: v for k, v in runs.items() if k in args.runs.split(",")}
     probs = {k: np.zeros((len(samples), len(CLASSES)), dtype=np.float32) for k in runs}
     for k, (tr, va) in enumerate(folds):
         train = [samples[i] for i in tr]
@@ -62,14 +64,18 @@ def main() -> None:
             probs[name][va] = p
 
     empty = np.array([is_empty_tube(s.path) for s in samples])
-    variants = {
-        "finetune": probs["ft"],
-        "finetune＋合成": probs["ft_synth"],
-        "結合(QR+破損給PC)": combine(probs["ft"], probs["patchcore"], empty, ("QR碼異常", "瓶身破損")),
-        "結合(QR給PC)": combine(probs["ft"], probs["patchcore"], empty, ("QR碼異常",)),
-        "合成＋結合(QR給PC)": combine(probs["ft_synth"], probs["patchcore"], empty, ("QR碼異常",)),
-        "合成＋結合(QR+破損給PC)": combine(probs["ft_synth"], probs["patchcore"], empty, ("QR碼異常", "瓶身破損")),
-    }
+    variants = {}
+    if "ft" in probs:
+        variants["finetune"] = probs["ft"]
+    if "ft_synth" in probs:
+        variants["finetune＋合成"] = probs["ft_synth"]
+        variants["finetune＋合成＋空管規則"] = combine(probs["ft_synth"], None, empty)
+    if "patchcore" in probs and "ft" in probs:
+        variants["結合(QR+破損給PC)"] = combine(probs["ft"], probs["patchcore"], empty, ("QR碼異常", "瓶身破損"))
+        variants["結合(QR給PC)"] = combine(probs["ft"], probs["patchcore"], empty, ("QR碼異常",))
+    if "patchcore" in probs and "ft_synth" in probs:
+        variants["合成＋結合(QR給PC)"] = combine(probs["ft_synth"], probs["patchcore"], empty, ("QR碼異常",))
+        variants["合成＋結合(QR+破損給PC)"] = combine(probs["ft_synth"], probs["patchcore"], empty, ("QR碼異常", "瓶身破損"))
     rows = {}
     for name, p in variants.items():
         rows[name] = [compute_metrics([samples[i] for i in va], p[va]) for _, va in folds]

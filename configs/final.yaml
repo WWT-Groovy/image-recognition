@@ -1,7 +1,8 @@
 # 最終模型設定：整份 train ＋ 合成瓶身破損（依 scripts/cv_combined.py 的 3 折驗證結果選定）
 data:
   train_dir: data/train
-  image_size: [512, 384]         # [高, 寬]
+  crop: [250, 0, 1150, 1900]     # 先裁出管子附近（原圖座標 [左, 上, 右, 下]），細小裂痕才不會縮到看不見
+  image_size: [768, 368]         # [高, 寬]，和裁切後的長寬比一樣，不會把影像壓扁
 
 model:
   backbone: resnet18             # 指令的 --backbones 會覆蓋這個

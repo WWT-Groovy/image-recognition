@@ -109,7 +109,7 @@ def fit_finetune(cfg: dict, train: list[Sample]) -> nn.Module:
     opt = torch.optim.AdamW(model.parameters(), lr=t["learning_rate"], weight_decay=t["weight_decay"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=t["epochs"])
     sampler = balanced_sampler(train, t["seed"]) if balanced else None
-    loader = _loader(train, train_transform(cfg["data"]["image_size"]), cfg, shuffle=True, sampler=sampler)
+    loader = _loader(train, train_transform(cfg["data"]["image_size"], cfg["data"].get("crop")), cfg, shuffle=True, sampler=sampler)
     for epoch in range(t["epochs"]):
         model.train()
         total = 0.0
@@ -129,7 +129,7 @@ def fit_finetune(cfg: dict, train: list[Sample]) -> nn.Module:
 def predict_finetune(model: nn.Module, cfg: dict, samples: list[Sample]) -> np.ndarray:
     device = get_device()
     model.eval().to(device)
-    loader = _loader(samples, eval_transform(cfg["data"]["image_size"]), cfg, shuffle=False)
+    loader = _loader(samples, eval_transform(cfg["data"]["image_size"], cfg["data"].get("crop")), cfg, shuffle=False)
     return np.concatenate([torch.sigmoid(model(x.to(device))).cpu().numpy() for x, _ in loader])
 
 
@@ -142,7 +142,7 @@ def extract_features(cfg: dict, samples: list[Sample], extractor: nn.Module | No
     if extractor is None:
         extractor = build_feature_extractor(cfg["model"]["backbone"], cfg["model"]["pretrained"])
     extractor.eval().to(device)
-    loader = _loader(samples, eval_transform(cfg["data"]["image_size"]), cfg, shuffle=False)
+    loader = _loader(samples, eval_transform(cfg["data"]["image_size"], cfg["data"].get("crop")), cfg, shuffle=False)
     return np.concatenate([extractor(x.to(device)).cpu().numpy() for x, _ in loader])
 
 
