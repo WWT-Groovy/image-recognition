@@ -1,4 +1,4 @@
-# 最終模型設定：整份 train ＋ 合成瓶身破損（依 scripts/cv_combined.py 的 3 折驗證結果選定）
+# 最終模型的第一個成員：裁出管子放大 ＋ 合成瓶身破損。和 configs/final_full.yaml（整張圖）的機率平均後使用
 data:
   train_dir: data/train
   crop: [250, 0, 1150, 1900]     # 先裁出管子附近（原圖座標 [左, 上, 右, 下]），細小裂痕才不會縮到看不見

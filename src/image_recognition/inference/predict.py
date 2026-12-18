@@ -77,6 +77,12 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--input", required=True, help="測試圖片資料夾（會往下找子資料夾）")
     ap.add_argument("--finetune", nargs="+", help="結合模式：finetune 模型（可多個，機率平均）")
     ap.add_argument("--patchcore", nargs="+", help="結合模式：PatchCore 模型（可多個，分數平均）")
+    ap.add_argument(
+        "--patchcore-classes",
+        nargs="+",
+        default=["QR碼異常", "瓶身破損"],
+        help="結合模式：PatchCore 判成這些類別時採用 PatchCore 的結果（例如只給 瓶身破損）",
+    )
     ap.add_argument("--empty-tube-rule", action="store_true", help="結合模式：加上空管規則")
     ap.add_argument("--out", default="outputs/predictions.csv")
     ap.add_argument("--sort-into", help="依預測結果把圖片複製到這個資料夾底下的 6 個子資料夾")
@@ -95,7 +101,7 @@ def main(argv: list[str] | None = None) -> None:
         ft = np.mean([predict(c, paths) for c in args.finetune], axis=0)
         pc = np.mean([predict(c, paths) for c in args.patchcore], axis=0) if args.patchcore else None
         empty = np.array([is_empty_tube(p) for p in paths]) if args.empty_tube_rule else None
-        probs = combine(ft, pc, empty)
+        probs = combine(ft, pc, empty, tuple(args.patchcore_classes))
     else:
         probs = np.mean([predict(c, paths) for c in args.checkpoint], axis=0)
 

@@ -113,20 +113,39 @@ python -m image_recognition.inference.predict --input data/test --sort-into outp
 
 ### 最終模型（目前最好的做法）
 
-整份 train 依「同一支管子」分組做 3 折驗證（`scripts/cv_combined.py`）比較後，最好的是
-**finetune ＋ 合成瓶身破損 ＋ 空管規則**（Macro-F1 0.67 → 0.78，瓶身破損召回 0.22 → 0.83）。
-有了全部的少數類別照片後，再和 PatchCore 結合反而變差，所以這一版不用 PatchCore。
+兩個 finetune 模型的機率平均 ＋ 空管規則：
 
-注意：在人工標註的正式 TEST（366 張）上，這一版準確率 0.839，和舊版（finetune＋PatchCore＋空管規則）的 0.847 差不多，
-但正式 TEST 的 7 張瓶身破損一張都沒抓到（舊版 5/7），合成破損在 train 上有效、在 TEST 上沒有轉移過去。
+| 成員 | 設定 | 看什麼比較強 |
+|---|---|---|
+| 整張圖 | `configs/final_full.yaml`（512x384，不裁切）＋ 合成瓶身破損 | 打開的瓶蓋會甩到管子外面，要看整張圖才認得出瓶蓋未蓋 |
+| 裁管子放大 | `configs/final.yaml`（裁 [250,0,1150,1900] 後 768x368）＋ 合成瓶身破損 | 解析度比較高，細小的裂痕、異物比較看得到 |
+
+整份 train 依管子分組 3 折驗證（`scripts/cv_combined.py`）：
+
+| 做法 | 準確率 | Macro-F1 | 瓶身破損召回 | 瓶蓋未蓋召回 |
+|---|---|---|---|---|
+| 只用整張圖 | 0.837 | 0.784 | 0.833 | 1.000 |
+| 只用裁管子放大 | 0.823 | 0.765 | 0.783 | 0.833 |
+| **兩個平均** | **0.855** | **0.803** | **0.917** | **1.000** |
+
+在人工標註的正式 TEST（366 張）上，兩個平均的準確率 0.844；但真實的瓶身破損 8 張一張都沒抓到。
+需要抓瓶身破損時，可以把「瓶身破損」交給 PatchCore（`--patchcore ... --patchcore-classes 瓶身破損`）：
+正式 TEST 的瓶身破損抓到 5/8，代價是另外有 33 張被誤判成瓶身破損，準確率降到 0.822。
 
 ```bash
-# 訓練（約 40 分鐘 CPU；有 GPU 會快很多）→ outputs/final/model.pt
-python -m image_recognition.training.train fit --config configs/final.yaml
+# 訓練兩個成員（各約 40～65 分鐘 CPU；有 GPU 會快很多）
+python -m image_recognition.training.train fit --config configs/final_full.yaml   # → outputs/final_full/model.pt
+python -m image_recognition.training.train fit --config configs/final.yaml        # → outputs/final/model.pt
 
-# 分類 TEST
+# 分類 TEST（兩個模型機率平均 ＋ 空管規則）
 python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted \
-    --finetune outputs/final/model.pt --empty-tube-rule
+    --finetune outputs/final_full/model.pt outputs/final/model.pt --empty-tube-rule
+
+# 要抓瓶身破損：再加上 PatchCore，只有它判成瓶身破損時採用它
+# （PatchCore 模型用 train fit --method patchcore 訓練，output.dir 改成 outputs/patchcore/，以免蓋掉 finetune 模型）
+python -m image_recognition.inference.predict --input data/test --sort-into outputs/sorted \
+    --finetune outputs/final_full/model.pt outputs/final/model.pt --empty-tube-rule \
+    --patchcore outputs/patchcore/model.pt --patchcore-classes 瓶身破損
 ```
 
 ### 在 VS Code（Windows）本機執行
