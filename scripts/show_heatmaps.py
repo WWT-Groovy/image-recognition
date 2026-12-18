@@ -14,32 +14,12 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from image_recognition.anomaly.patchcore import PatchCore
 from image_recognition.data import CLASSES, scan_dataset
-
-_FONTS = [
-    "C:/Windows/Fonts/msjh.ttc",  # Windows 微軟正黑體
-    "/System/Library/Fonts/PingFang.ttc",  # macOS
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-]
-
-
-def _font(size: int):
-    for f in _FONTS:
-        if Path(f).exists():
-            return ImageFont.truetype(f, size)
-    return ImageFont.load_default()
-
-
-def _jet(x: np.ndarray) -> np.ndarray:
-    """0~1 → RGB（藍→綠→黃→紅）。"""
-    r = np.clip(1.5 - np.abs(4 * x - 3), 0, 1)
-    g = np.clip(1.5 - np.abs(4 * x - 2), 0, 1)
-    b = np.clip(1.5 - np.abs(4 * x - 1), 0, 1)
-    return (np.stack([r, g, b], -1) * 255).astype(np.uint8)
+from image_recognition.viz import font as _font
+from image_recognition.viz import jet as _jet
 
 
 def main() -> None:
