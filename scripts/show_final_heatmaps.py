@@ -14,6 +14,7 @@
 
 --labels 給一個「檔名,標註」的 CSV：優先挑標註和預測一致的圖，並在圖上寫出標註（不一致用紅字）。
 --label-class 瓶身破損：改畫「標註是瓶身破損」的全部圖片，並放大管子（原圖｜PatchCore｜Grad-CAM）。
+--each：畫到的每張圖另外各存一張；--all：CSV 裡每張圖都畫（552 張在 CPU 上約 30 分鐘）。
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from image_recognition.transforms import eval_transform
 from image_recognition.viz import font, overlay, resize_map
 
 FULL = (280, 380)  # 整張圖的小圖大小（寬, 高）
+EACH = (466, 632)  # 每張圖各存一張時，每格的大小
 TUBE = (300, 633)  # 放大管子時的小圖大小
 TUBE_BOX = (250, 0, 1150, 1900)  # 管子附近（原圖座標）
 
@@ -60,13 +62,12 @@ class GradCam:
         return cam / (cam.max() + 1e-8), self.crop or (0, 0, *img.size)
 
 
-def combined_cam(cams, img: Image.Image, cls: int, view: tuple[int, int, int, int], size: tuple[int, int]):
-    """把每個模型的 Grad-CAM 貼回原圖座標（畫面範圍 view），重疊的地方取平均。"""
+def combined_cam(raws, view: tuple[int, int, int, int], size: tuple[int, int]):
+    """把每個模型的 Grad-CAM（[(熱圖, 範圍)...]）貼回原圖座標（畫面範圍 view），重疊的地方取平均。"""
     w, h = size
     sx, sy = w / (view[2] - view[0]), h / (view[3] - view[1])
     acc, cnt = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32)
-    for gc in cams:
-        cam, box = gc(img, cls)
+    for cam, box in raws:
         x0, y0 = round((box[0] - view[0]) * sx), round((box[1] - view[1]) * sy)
         x1, y1 = round((box[2] - view[0]) * sx), round((box[3] - view[1]) * sy)
         m = resize_map(cam, (x1 - x0, y1 - y0))
@@ -147,6 +148,8 @@ def main() -> None:
     ap.add_argument("--labels", help="「檔名,標註」CSV（有標頭），例如人工標註的正式 TEST")
     ap.add_argument("--label-class", help="只畫標註是這一類的全部圖片，並放大管子")
     ap.add_argument("--per-class", type=int, default=4)
+    ap.add_argument("--each", action="store_true", help="畫到的每張圖另外各存一張（原圖｜PatchCore｜Grad-CAM），放在 <out>/<預測類別>/")
+    ap.add_argument("--all", action="store_true", help="預測 CSV 裡的每張圖都畫，各存一張（不畫總覽）")
     ap.add_argument("--out", default="outputs/heatmaps")
     args = ap.parse_args()
 
@@ -155,7 +158,10 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    if args.label_class:
+    if args.all:
+        groups = {c: [r for r in preds if r["pred"] == c] for c in CLASSES}
+        args.each = True
+    elif args.label_class:
         groups = {args.label_class: [r for r in preds if labels.get(r["path"].name) == args.label_class]}
     else:
         groups = {}
@@ -170,31 +176,47 @@ def main() -> None:
         raise SystemExit("沒有可畫的圖片")
     state = torch.load(args.patchcore, map_location="cpu", weights_only=False)["patchcore"]
     pc = PatchCore.from_state(state)
-    _, maps, scores = pc.predict([Sample(path=r["path"]) for r in picked])
-    info = {r["path"]: (m, s) for r, m, s in zip(picked, maps, scores)}
+    info = {}
+    for i in range(0, len(picked), 16):  # 分批算，圖片多時記憶體才夠
+        chunk = picked[i : i + 16]
+        _, maps, scores = pc.predict([Sample(path=r["path"]) for r in chunk])
+        info.update({r["path"]: (m, s) for r, m, s in zip(chunk, maps, scores)})
     cams = [GradCam(c) for c in args.finetune]
     crop = tuple(state.params["crop"]) if state.params.get("crop") else None
 
     tube = bool(args.label_class)
     size = TUBE if tube else FULL
     panels = ["原圖", "PatchCore 異常", "模型關注 Grad-CAM"] if tube else ["PatchCore 異常", "模型關注 Grad-CAM"]
-    sheets = []
+    def tiles_at(img, m, raws, view, sz, with_base):
+        base = np.asarray(img.crop(view).resize(sz))
+        heat = patchcore_heat(m, state.threshold, crop, view, sz)
+        tiles = [overlay(base, heat), overlay(base, combined_cam(raws, view, sz), 0.5)]
+        return [base, *tiles] if with_base else tiles
+
+    sheets, done = [], 0
     for c, rows in groups.items():
         items = []
         for r in rows:
             img = load_image(r["path"])
-            view = TUBE_BOX if tube else (0, 0, *img.size)
-            base = np.asarray(img.crop(view).resize(size))
             m, score = info[r["path"]]
-            heat = patchcore_heat(m, state.threshold, crop, view, size)
-            cam = combined_cam(cams, img, CLASSES.index(r["pred"]), view, size)
-            tiles = [overlay(base, heat), overlay(base, cam, 0.5)]
-            if tube:
-                tiles = [base, *tiles]
+            cls = CLASSES.index(r["pred"])
+            raws = [gc(img, cls) for gc in cams]
             lab = labels.get(r["path"].name)
             line1 = f"預測 {r['pred']}" + (f"（標註 {lab}）" if lab else "")
             line2 = f"{r['path'].name}　異常分數 {score:.1f}（門檻 {state.threshold:.1f}）"
-            items.append((line1, line2, bool(lab) and lab != r["pred"], tiles))
+            wrong = bool(lab) and lab != r["pred"]
+            if args.each:
+                one = (line1, line2, wrong, tiles_at(img, m, raws, (0, 0, *img.size), EACH, True))
+                d = out / r["pred"]
+                d.mkdir(exist_ok=True)
+                draw_sheet([one], ["原圖", "PatchCore 異常", "模型關注 Grad-CAM"], EACH, per_row=1).save(d / r["path"].name)
+            done += 1
+            if args.all:
+                if done % 25 == 0:
+                    print(f"  {done}/{len(picked)}", flush=True)
+                continue
+            view = TUBE_BOX if tube else (0, 0, *img.size)
+            items.append((line1, line2, wrong, tiles_at(img, m, raws, view, size, tube)))
         if not items:
             continue
         sheet = draw_sheet(items, panels, size, per_row=2 if tube else len(items))
@@ -202,6 +224,8 @@ def main() -> None:
         sheets.append((c, sheet))
         print(f"{c}：{len(items)} 張 → {out / f'{c}.png'}")
 
+    if args.all:
+        print(f"全部 {done} 張 → {out}/<預測類別>/")
     if not tube and sheets:
         f24 = font(24)
         width = max(s.width for _, s in sheets)
