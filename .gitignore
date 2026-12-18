@@ -221,3 +221,31 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ===== 影像辨識專案：資料集與模型權重不進版控 =====
+# 資料夾：只保留 README 與 samples/ 內的小型範例
+data/*
+!data/README.md
+!data/samples/
+data/samples/*
+!data/samples/.gitkeep
+!data/samples/README.md
+
+# 模型權重與檢查點
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.h5
+*.keras
+*.safetensors
+*.tflite
+*.pb
+checkpoints/
+weights/
+models/
+outputs/
+runs/
+wandb/
+mlruns/
+lightning_logs/

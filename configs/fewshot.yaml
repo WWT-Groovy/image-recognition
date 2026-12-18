@@ -1,0 +1,42 @@
+# 少樣本（K-shot）實驗設定：support 只有 6 類 x K 張，所以 batch 小、epoch 多一點
+data:
+  train_dir: data/fewshot/3shot_seed0/support
+  image_size: [512, 384]         # [高, 寬]
+
+model:
+  backbone: resnet18             # 指令的 --backbones 會覆蓋這個
+  pretrained: true
+
+method: finetune                 # 指令的 --methods 會覆蓋這個
+
+training:
+  batch_size: 6
+  epochs: 50
+  learning_rate: 0.0001
+  weight_decay: 0.0001
+  max_pos_weight: 20.0
+  sampler: random                # random：一般隨機＋類別權重；balanced：每類被抽到的機率相同
+  synthetic_broken: 0            # 合成幾張瓶身破損加入訓練（裂痕、斷尖），0 = 不合成
+  num_workers: 2                 # Windows 若遇到 DataLoader 錯誤可改成 0
+  seed: 42
+
+cv:
+  n_splits: 5
+
+output:
+  dir: outputs/
+
+# method: patchcore 用的設定（只用良品建記憶庫，再分缺陷種類）
+patchcore:
+  backbone: wide_resnet50_2
+  image_size: [768, 368]         # [高, 寬]，裁切後的大小
+  crop: [250, 0, 1150, 1900]     # 原圖座標 [左, 上, 右, 下]，只留管子附近，提高解析度
+  proj_dim: 384
+  coreset_ratio: 0.01            # 記憶庫保留多少比例的良品區塊
+  n_calib_folds: 4
+  top_k: 10
+  grid: [6, 3]
+  prototypes_per_class: 3        # 樣本多的類別（異物）用幾個原型
+  temperature: 20.0
+  batch_size: 8
+  seed: 0

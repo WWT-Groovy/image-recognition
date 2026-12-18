@@ -1,0 +1,14 @@
+# 基本套件（版本先設下限，之後決定框架後再鎖定）
+numpy>=1.26
+pillow>=10.0
+opencv-python>=4.9
+matplotlib>=3.8
+pyyaml>=6.0
+scikit-learn>=1.4
+tqdm>=4.66
+jupyter>=1.0
+
+# 深度學習框架：預設 PyTorch，若改用其他框架再調整
+# GPU 版本請依 https://pytorch.org/get-started/locally/ 的指令安裝
+torch>=2.2
+torchvision>=0.17
